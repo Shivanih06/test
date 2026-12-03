@@ -481,6 +481,7 @@ const CloudDS = {
       email:     r.email || '',
       role:      r.role,
       jobTitle:  r.job_title || '',
+      onlineBookable: r.online_bookable === true,
       pin:       r.pin,
       payRate:   Number(r.pay_rate) || 0,
       color:     r.color,
@@ -500,6 +501,7 @@ const CloudDS = {
       email:      emp.email || '',
       role:       emp.role || 'tech',
       job_title:  emp.jobTitle || '',
+      online_bookable: emp.onlineBookable === true,
       pin:        emp.pin || null,
       pay_rate:   Number(emp.payRate) || 0,
       color:      emp.color || '#1a6fdb',
@@ -667,6 +669,20 @@ const CloudDS = {
       await SB.update('organizations', window.MY_ORG_ID, { settings: merged });
       return true;
     } catch (e) { console.warn('saveOrgSettings failed:', e); return false; }
+  },
+
+  // ── ONLINE BOOKING SETTINGS (hours, arrival windows, how far ahead) ──
+  async getBookingSettings() {
+    if (!window.MY_ORG_ID) return null;
+    try {
+      const rows = await SB.get('organizations', `id=eq.${window.MY_ORG_ID}&select=booking_key,booking_settings`);
+      return rows && rows[0] ? rows[0] : null;
+    } catch (e) { console.warn('getBookingSettings failed:', e); return null; }
+  },
+  async saveBookingSettings(settings) {
+    if (!window.MY_ORG_ID) return false;
+    try { await SB.update('organizations', window.MY_ORG_ID, { booking_settings: settings }); return true; }
+    catch (e) { console.warn('saveBookingSettings failed:', e); return false; }
   },
 
   // ── INVOICE TOTAL ──

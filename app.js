@@ -3057,7 +3057,59 @@ function renderPrefsManager() {
         </select>
       </div>
     </div>
+    ${ myRole()==='admin' ? `<div class="section-label">Online Booking</div><div class="card" id="bk-settings-card"><div class="text-muted" style="font-size:13px">Loading…</div></div>` : '' }
     <button class="btn btn-primary btn-full" style="margin-top:14px" onclick="savePrefsManager()"><i class="ti ti-check"></i> Save Preferences</button>`;
+  if (myRole()==='admin') renderBookingSettingsCard();
+}
+const _BK_DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const _BK_DEF = { hours:{'0':null,'1':{open:'08:00',close:'18:00'},'2':{open:'08:00',close:'18:00'},'3':{open:'08:00',close:'18:00'},'4':{open:'08:00',close:'18:00'},'5':{open:'08:00',close:'18:00'},'6':{open:'08:00',close:'18:00'}},
+  window_minutes:120, slot_minutes:120, job_minutes:120, same_day_cutoff:'12:00', min_lead_hours:2, max_days_ahead:180, blackout_dates:[] };
+async function renderBookingSettingsCard() {
+  const box = document.getElementById('bk-settings-card'); if (!box) return;
+  const row = window._useCloud && window.CloudDS && CloudDS.getBookingSettings ? await CloudDS.getBookingSettings() : null;
+  if (!row || !row.booking_key) { box.innerHTML = '<div class="text-muted" style="font-size:13px">Online booking is not set up yet. Run migration-online-booking.sql in Supabase first.</div>'; return; }
+  const s = Object.assign({}, _BK_DEF, row.booking_settings || {});
+  const opt = (vals, cur, labelFn) => vals.map(v => `<option value="${v}" ${Number(cur)===v?'selected':''}>${labelFn(v)}</option>`).join('');
+  const hrs = m => (m/60) + (m===60?' hour':' hours');
+  box.innerHTML = `
+    <div class="s-sub" style="margin-bottom:8px">Days and hours customers can book:</div>
+    ${[1,2,3,4,5,6,0].map(d => { const h = (s.hours||{})[String(d)]; return `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <input type="checkbox" class="toggle" id="bk-on-${d}" ${h?'checked':''}>
+        <span style="width:84px;font-weight:600;font-size:13px">${_BK_DAYS[d]}</span>
+        <input type="time" class="form-input" id="bk-open-${d}" value="${h?h.open:'08:00'}" style="flex:1">
+        <span>to</span>
+        <input type="time" class="form-input" id="bk-close-${d}" value="${h?h.close:'18:00'}" style="flex:1">
+      </div>`; }).join('')}
+    <div class="form-group"><label class="form-label">Arrival window shown to customers</label>
+      <select class="form-input" id="bk-window">${opt([60,120,180,240], s.window_minutes, m=>hrs(m))}</select></div>
+    <div class="form-group"><label class="form-label">New window starts every</label>
+      <select class="form-input" id="bk-slot">${opt([60,90,120,180,240], s.slot_minutes, m=>m===90?'1.5 hours':hrs(m))}</select></div>
+    <div class="form-group"><label class="form-label">Time to hold the driver for each booking</label>
+      <select class="form-input" id="bk-job">${opt([60,90,120,180,240,360,480], s.job_minutes, m=>m===90?'1.5 hours':hrs(m))}</select></div>
+    <div class="form-group"><label class="form-label">Same-day booking stops at</label>
+      <input type="time" class="form-input" id="bk-cutoff" value="${s.same_day_cutoff}"></div>
+    <div class="form-group"><label class="form-label">Minimum notice (hours before the window)</label>
+      <input type="number" min="0" max="48" class="form-input" id="bk-lead" value="${s.min_lead_hours}"></div>
+    <div class="form-group"><label class="form-label">Customers can book up to</label>
+      <select class="form-input" id="bk-ahead">${opt([14,30,60,90,180,365], s.max_days_ahead, d=>d===180?'6 months':d===365?'1 year':d+' days')}</select></div>
+    <div class="form-group"><label class="form-label">Days off (YYYY-MM-DD, separated by commas)</label>
+      <input class="form-input" id="bk-blackout" value="${(s.blackout_dates||[]).join(', ')}" placeholder="2026-12-25, 2027-01-01"></div>
+    <button class="btn btn-secondary btn-full" onclick="saveBookingSettingsForm()"><i class="ti ti-check"></i> Save Online Booking Settings</button>`;
+}
+async function saveBookingSettingsForm() {
+  const g = id => document.getElementById(id);
+  const hours = {};
+  for (let d = 0; d < 7; d++) hours[String(d)] = g('bk-on-'+d).checked ? { open: g('bk-open-'+d).value || '08:00', close: g('bk-close-'+d).value || '18:00' } : null;
+  const cur = (await CloudDS.getBookingSettings()) || {};
+  const s = Object.assign({}, cur.booking_settings || {}, {
+    hours, window_minutes: +g('bk-window').value, slot_minutes: +g('bk-slot').value, job_minutes: +g('bk-job').value,
+    same_day_cutoff: g('bk-cutoff').value || '12:00', min_lead_hours: Math.max(0, +g('bk-lead').value || 0),
+    max_days_ahead: +g('bk-ahead').value,
+    blackout_dates: g('bk-blackout').value.split(',').map(x => x.trim()).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)),
+  });
+  const ok = await CloudDS.saveBookingSettings(s);
+  toast(ok ? '<i class="ti ti-check" style="color:#4ade80"></i> Online booking settings saved' : '⚠️ Could not save (admins only)');
 }
 function savePrefsManager() {
   const p = getProfile();
@@ -10291,6 +10343,14 @@ async function openEmployeeProfile(empId) {
         <button class="btn btn-secondary btn-sm" onclick="saveEmployeeJobTitle('${emp.id}')">Save</button>
       </div>
     </div>` : '' }
+    ${ isAdmin ? `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;margin-bottom:16px">
+      <div><div style="font-weight:700;font-size:14px">Available for online booking</div>
+      <div style="color:var(--muted);font-size:12px;margin-top:2px">Website bookings go to this person, and their scheduled jobs block those times.</div></div>
+      <label style="position:relative;width:46px;height:26px;flex:none"><input type="checkbox" ${emp.onlineBookable?'checked':''} onchange="saveEmployeeOnlineBookable('${emp.id}', this.checked)" style="opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2">
+      <span style="position:absolute;inset:0;border-radius:13px;background:${emp.onlineBookable?'#00a86b':'#c4c4c4'}"></span>
+      <span style="position:absolute;top:3px;left:${emp.onlineBookable?'23px':'3px'};width:20px;height:20px;border-radius:50%;background:#fff"></span></label>
+    </div>` : '' }
     <div style="margin-bottom:18px">
       ${row('Phone', emp.phone || '—')}
       ${row('Email', emp.email || '—')}
@@ -10308,6 +10368,18 @@ async function openEmployeeProfile(empId) {
     </div>` : '' }
   `;
   openModal('modal-employee-profile');
+}
+
+async function saveEmployeeOnlineBookable(empId, on) {
+  const emps = window._useCloud ? await CloudDS.getEmployees() : getEmployees();
+  const emp = emps.find(e => e.id === empId);
+  if (!emp) return;
+  emp.onlineBookable = !!on;
+  try {
+    if (window._useCloud) await CloudDS.saveEmployee(emp); else saveEmployee(emp);
+    toast('<i class="ti ti-check" style="color:#4ade80"></i> Online booking ' + (on ? 'ON' : 'OFF') + ' for ' + (emp.name || 'employee'));
+    openEmployeeProfile(empId);
+  } catch(e) { console.warn('Save online booking failed:', e); toast('⚠️ Could not save'); }
 }
 
 async function saveEmployeeJobTitle(empId) {
